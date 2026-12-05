@@ -631,11 +631,15 @@ private fun LauncherScreen(
   }
   val widgetByKey = remember(widgets) { widgets.associateBy { WIDGET_KEY + it.key } }
   val appByKey = remember(ungrouped) { ungrouped.associateBy { APP_KEY + it.component.packageName } }
-  // A tile's column footprint: widgets span their width, everything else is 1.
+  // A tile's column footprint. Widgets take a full-width row of their own.
+  //
+  // LazyVerticalGrid can span columns but NOT rows. A widget is spanY cells tall (its forced
+  // height, see WidgetTile), so if it shared a row with 1-tall app tiles it would inflate that
+  // whole row — stranding its neighbours with a tall gap and pushing the rest of the layout out
+  // of shape (the reported "widgets screw up the layout" bug). Giving every widget the full grid
+  // width keeps it alone in its row, so the grid stacks the following row cleanly beneath it.
   fun widthOf(key: String?): Int =
-      if (key != null && key.startsWith(WIDGET_KEY))
-          (widgetByKey[key]?.spanX ?: 1).coerceIn(1, gridColumns)
-      else 1
+      if (key != null && key.startsWith(WIDGET_KEY)) gridColumns else 1
 
   // --- drag-and-drop (Manage mode): free placement over a fixed slot grid ------
   val slotBounds = remember { mutableStateMapOf<Int, Rect>() }
@@ -1078,6 +1082,7 @@ private fun LauncherScreen(
                           editMode = editMode,
                           tileDp = tileDp,
                           dimmed = isDragged,
+                          widthFraction = (w.spanX.toFloat() / gridColumns).coerceIn(0f, 1f),
                           modifier = boundsMod.alpha(if (isDragged) 0f else 1f),
                           onRemove = { removeWidget(w) },
                       )
@@ -3343,24 +3348,37 @@ private fun WidgetCell(
     editMode: Boolean,
     tileDp: Dp,
     dimmed: Boolean,
+    // Widgets occupy a full-width grid row (see widthOf) so a tall widget can never share a row
+    // with 1-tall app tiles and strand them. Within that full-width cell the widget still renders
+    // at its natural width (spanX of gridColumns), left-aligned, so a 2x2 widget looks like a 2x2
+    // widget rather than a stretched full-width band.
+    widthFraction: Float = 1f,
     modifier: Modifier,
     onRemove: () -> Unit,
 ) {
-  Box(modifier = modifier) {
-    WidgetTile(
-        widget = widget,
-        host = host,
-        manager = manager,
-        editMode = editMode,
-        tileDp = tileDp,
-        dimmed = dimmed,
-    )
-    if (editMode) {
-      RemoveBadge(
-          size = 30.dp,
-          modifier = Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-7).dp),
-          onClick = onRemove,
+  // The grid gives a widget a full-width row (see widthOf) so it never strands app tiles. Read the
+  // row's real width here and size the widget to its natural footprint (spanX of gridColumns),
+  // left-aligned, so a 2x2 widget stays a 2x2 widget instead of a stretched full-width band.
+  // (fillMaxWidth(fraction) does NOT constrain inside a full-span LazyVerticalGrid cell, so the
+  // width is set explicitly from the measured BoxWithConstraints width.)
+  BoxWithConstraints(modifier = modifier) {
+    val widgetWidth = maxWidth * widthFraction.coerceIn(0f, 1f)
+    Box(modifier = Modifier.width(widgetWidth)) {
+      WidgetTile(
+          widget = widget,
+          host = host,
+          manager = manager,
+          editMode = editMode,
+          tileDp = tileDp,
+          dimmed = dimmed,
       )
+      if (editMode) {
+        RemoveBadge(
+            size = 30.dp,
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-7).dp),
+            onClick = onRemove,
+        )
+      }
     }
   }
 }
