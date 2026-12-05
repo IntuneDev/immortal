@@ -27,6 +27,15 @@ jobs:
       - name: Install compile SDK
         run: yes | sdkmanager "platforms;android-36" "build-tools;36.0.0" >/dev/null || true
 
+      - name: Cache debug keystore (stable debug signing across runs)
+        # Each fresh runner otherwise generates a new ~/.android/debug.keystore, so successive
+        # builds are signed with different keys and cannot update-install over one another on a
+        # device. Caching the keystore keeps the debug signature stable across runs.
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: immortal-android-debug-keystore-v1
+
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
