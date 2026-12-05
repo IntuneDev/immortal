@@ -1,0 +1,38 @@
+name: debug-apk
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          # Pin to platform-tools only (see tests.yml: the default set pulls the
+          # obsolete `tools` package whose archive now fails to download).
+          packages: platform-tools
+
+      - name: Install compile SDK
+        run: yes | sdkmanager "platforms;android-36" "build-tools;36.0.0" >/dev/null || true
+
+      - name: Assemble debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortal-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
