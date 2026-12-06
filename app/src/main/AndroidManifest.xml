@@ -332,6 +332,20 @@
             android:exported="false"
             android:theme="@style/Theme.SampleApp" />
 
+        <!-- "Add web app" form, opened from the launcher's Manage mode. -->
+        <activity
+            android:name=".WebAppEntryActivity"
+            android:exported="false"
+            android:theme="@style/Theme.SampleApp" />
+
+        <!-- Full-screen web app viewer: renders a saved site like a standalone app. configChanges
+             keeps the WebView (and its page state) across rotation instead of recreating it. -->
+        <activity
+            android:name=".WebAppActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:theme="@style/Theme.SampleApp" />
+
         <!-- Immortal's own settings (weather unit, home-screen forecast widget, tile
              size), opened from the Immortal tile in the launcher's Settings folder. -->
         <activity

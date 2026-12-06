@@ -395,6 +395,9 @@ private fun LauncherScreen(
   var showWidgetPicker by remember { mutableStateOf(false) }
   var widgetStatus by remember { mutableStateOf<String?>(null) }
   var widgets by remember { mutableStateOf(HomeWidgetStore.load(context)) }
+  // Saved web-app tiles (sites launched full-screen as standalone apps). Reloaded on resume so a
+  // newly added one appears the moment the user returns from WebAppEntryActivity.
+  var webApps by remember { mutableStateOf(WebAppStore.load(context)) }
   // Whether the shared timer is currently ringing — drives the swipe-to-stop alarm overlay.
   var timerRinging by remember { mutableStateOf(TimerStore.load(context).ringing) }
   DisposableEffect(Unit) {
@@ -429,6 +432,7 @@ private fun LauncherScreen(
         weatherWidget = s.weatherWidget
         weatherFahrenheit = ImmortalSettings.useFahrenheit(context)
         widgets = loadLiveWidgets()
+        webApps = WebAppStore.load(context)
       }
     }
     lifecycleOwner.lifecycle.addObserver(obs)
@@ -606,12 +610,13 @@ private fun LauncherScreen(
   // Every top-level tile — built-ins, widgets, folders, and ungrouped apps — has a stable key and
   // lives in one ordered list, so ALL of them can be dragged (not just apps).
   val allTileKeys =
-      remember(widgets, folderNames, ungrouped) {
+      remember(widgets, webApps, folderNames, ungrouped) {
         buildList {
           add(BUILTIN_CALLS)
           add(BUILTIN_STORE)
           add(BUILTIN_TOOLS)
           widgets.forEach { add(WIDGET_KEY + it.key) }
+          webApps.forEach { add(WEBAPP_KEY + it.id) }
           folderNames.forEach { add(FOLDER_KEY + it) }
           ungrouped.forEach { add(APP_KEY + it.component.packageName) }
           add(BUILTIN_UPDATES)
@@ -631,6 +636,7 @@ private fun LauncherScreen(
   }
   val widgetByKey = remember(widgets) { widgets.associateBy { WIDGET_KEY + it.key } }
   val appByKey = remember(ungrouped) { ungrouped.associateBy { APP_KEY + it.component.packageName } }
+  val webAppByKey = remember(webApps) { webApps.associateBy { WEBAPP_KEY + it.id } }
   // A tile's column footprint. Widgets take a full-width row of their own.
   //
   // LazyVerticalGrid can span columns but NOT rows. A widget is spanY cells tall (its forced
@@ -1116,6 +1122,27 @@ private fun LauncherScreen(
                           onDelete = { onUninstall(app.component.packageName) },
                       )
                     }
+                key.startsWith(WEBAPP_KEY) ->
+                    webAppByKey[key]?.let { wa ->
+                      WebAppTile(
+                          webApp = wa,
+                          editMode = editMode,
+                          dimmed = isDragged,
+                          modifier = boundsMod.alpha(if (isDragged) 0f else 1f),
+                          onClick = {
+                            runCatching {
+                              context.startActivity(
+                                  Intent(context, WebAppActivity::class.java)
+                                      .putExtra(WebAppActivity.EXTRA_URL, wa.url)
+                                      .putExtra(WebAppActivity.EXTRA_TITLE, wa.title))
+                            }
+                          },
+                          onDelete = {
+                            webApps = WebAppStore.without(webApps, wa.id)
+                            WebAppStore.save(context, webApps)
+                          },
+                      )
+                    }
                   }
                 }
               }
@@ -1150,6 +1177,9 @@ private fun LauncherScreen(
         modifier = Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = 32.dp),
     ) {
       if (editMode) TidyButton { tidyGrid() }
+      if (editMode) AddWebAppButton {
+        runCatching { context.startActivity(Intent(context, WebAppEntryActivity::class.java)) }
+      }
       if (editMode) AddWidgetButton { showWidgetPicker = true }
       EditButton(editMode = editMode, onClick = { editMode = !editMode })
     }
@@ -1358,6 +1388,7 @@ private fun SlideToStop(onStop: () -> Unit) {
 private const val APP_KEY = HomeFold.APP_KEY
 private const val FOLDER_KEY = HomeFold.FOLDER_KEY
 private const val WIDGET_KEY = "widget-tile:"
+private const val WEBAPP_KEY = "webapp:"
 // How long a dragged app must rest over another app before the drop makes a folder (dwell-to-fold).
 private const val BUILTIN_CALLS = "builtin:calls"
 private const val BUILTIN_STORE = "builtin:store"
@@ -2510,6 +2541,26 @@ private fun AddWidgetButton(onClick: () -> Unit) {
 }
 
 @Composable
+private fun AddWebAppButton(onClick: () -> Unit) {
+  Surface(
+      color = Color(0xFF2E7D6B),
+      shape = RoundedCornerShape(30.dp),
+      modifier = Modifier.width(140.dp).height(60.dp).tvFocusable(RoundedCornerShape(30.dp)) {
+        onClick()
+      },
+  ) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(horizontal = 20.dp),
+    ) {
+      Text("+", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Light)
+      Text("Web app", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    }
+  }
+}
+
+@Composable
 private fun WidgetTile(
     widget: HomeWidgetStore.HomeWidget,
     host: AppWidgetHost,
@@ -3428,6 +3479,62 @@ private fun AppTile(
     Spacer(Modifier.size(8.dp))
     Text(
         app.label,
+        color = Color.White,
+        fontSize = 15.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+    )
+  }
+}
+
+@Composable
+private fun WebAppTile(
+    webApp: WebAppStore.WebApp,
+    editMode: Boolean,
+    modifier: Modifier = Modifier,
+    dimmed: Boolean = false,
+    onDelete: () -> Unit = {},
+    onClick: () -> Unit,
+) {
+  Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      modifier =
+          modifier.fillMaxWidth().padding(4.dp).tvFocusable(
+              RoundedCornerShape(22.dp),
+              enabled = !editMode,
+          ) {
+            onClick()
+          },
+  ) {
+    Box(modifier = Modifier.jiggle(editMode && !dimmed, webApp.id.hashCode())) {
+      // A solid squircle tile with the site's initial — a clean, uniform stand-in for a favicon.
+      Box(
+          modifier =
+              Modifier.size(LocalTileDp.current)
+                  .clip(RoundedCornerShape(20.dp))
+                  .background(Color(webApp.color))
+                  .alpha(if (dimmed) 0.3f else 1f),
+          contentAlignment = Alignment.Center,
+      ) {
+        Text(
+            webApp.initial,
+            color = Color.White,
+            fontSize = 34.sp,
+            fontWeight = FontWeight.Medium,
+        )
+      }
+      if (editMode) {
+        RemoveBadge(
+            size = 26.dp,
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-9).dp),
+            onClick = onDelete,
+        )
+      }
+    }
+    Spacer(Modifier.size(8.dp))
+    Text(
+        webApp.title,
         color = Color.White,
         fontSize = 15.sp,
         maxLines = 1,
